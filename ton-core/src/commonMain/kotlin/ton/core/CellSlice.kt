@@ -38,7 +38,7 @@ class CellSlice(private val cell: Cell) {
     }
 
     fun loadUint(bits: Int): Long {
-        require(bits in 0..63) { "loadUint(Long) supports 0..63 bits, got $bits" }
+        require(bits in 0..64) { "loadUint(Long) supports 0..64 bits, got $bits" }
         return loadUint64(bits).toLong()
     }
 
