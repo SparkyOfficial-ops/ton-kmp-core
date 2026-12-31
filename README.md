@@ -1,0 +1,167 @@
+# ton-kmp-core
+
+Lightweight Kotlin Multiplatform SDK for The Open Network (TON) targeting JVM 11+ and Android (minSdk 24).
+
+## Modules
+
+| Module | Artifact | Contents |
+| :--- | :--- | :--- |
+| `ton-core` | `io.github.sparkyofficial-ops:ton-core:0.1.0` | `Address`, 128-bit `Coins`, `BitString`, `Cell`, `CellBuilder`, `CellSlice`, single-root `Boc` with optional CRC32C, snake cells |
+| `ton-crypto` | `io.github.sparkyofficial-ops:ton-crypto:0.1.0` | Ed25519 keypairs and signatures, HMAC-SHA512, PBKDF2-HMAC-SHA512, 24-word TON `Mnemonic` (parse, validate, derive, generate) |
+| `ton-contracts` | `io.github.sparkyofficial-ops:ton-contracts:0.1.0` | `WalletV4R2` (stateInit, address derivation, up to 4 messages), `WalletW5` (`v5r1`, up to 255 messages), TEP-74 `Jetton` transfer and burn payloads |
+| `ton-client` | `io.github.sparkyofficial-ops:ton-client:0.1.0` | Ktor HTTP client for TON Center API v2 (`getAddressInformation`, `sendBoc`, `runGetMethod`) with `Retry-After` error metadata |
+
+## Installation
+
+Add the modules you need from Maven Central:
+
+```kotlin
+dependencies {
+    implementation("io.github.sparkyofficial-ops:ton-core:0.1.0")
+    implementation("io.github.sparkyofficial-ops:ton-crypto:0.1.0")
+    implementation("io.github.sparkyofficial-ops:ton-contracts:0.1.0")
+    implementation("io.github.sparkyofficial-ops:ton-client:0.1.0")
+}
+```
+
+## Usage
+
+### Addresses, coins, cells, and BoC
+
+```kotlin
+import ton.core.Address
+import ton.core.Boc
+import ton.core.Cell
+import ton.core.Coins
+import ton.core.toBocBase64
+
+val address = Address.parse("EQCD39VS5jcptHL8vMjEXrzGaRcCVYto7HUn4bpAOg8xqB2N")
+val amount = Coins.ofTon("1.5") + Coins.ofNano(250_000_000L) // 1.75 TON
+
+val cell = Cell.build {
+    storeUint(0L, 32)
+    storeAddress(address)
+    storeCoins(amount)
+    storeSnakeString("Invoice #42")
+}
+
+val bocBase64 = cell.toBocBase64(hasCrc32c = true)
+val restored = Boc.fromBase64(bocBase64)
+```
+
+### Wallet W5 (v5r1) transfer with Jetton payload
+
+```kotlin
+import ton.client.TonClient
+import ton.contracts.W5Action
+import ton.contracts.WalletW5
+import ton.contracts.buildJettonTransferPayload
+import ton.contracts.buildTextCommentCell
+import ton.core.Address
+import ton.core.Coins
+import ton.core.toBocBase64
+import ton.crypto.Mnemonic
+
+val words = Mnemonic.generate()
+val keyPair = Mnemonic.toKeyPair(words)
+val wallet = WalletW5.fromPublicKey(
+    publicKey = keyPair.publicKey,
+    networkGlobalId = WalletW5.TESTNET_GLOBAL_ID
+)
+
+val jettonPayload = buildJettonTransferPayload(
+    amount = Coins.ofNano(1_000_000L),
+    destination = Address.parse("EQCD39VS5jcptHL8vMjEXrzGaRcCVYto7HUn4bpAOg8xqB2N"),
+    responseDestination = wallet.address,
+    forwardTonAmount = Coins.ofNano(1L),
+    forwardPayload = buildTextCommentCell("Order #1024")
+)
+
+val externalMessage = wallet.buildExternalMessage(
+    keyPair = keyPair,
+    seqno = 0L,
+    validUntil = (System.currentTimeMillis() / 1000) + 60,
+    actions = listOf(
+        W5Action(
+            destination = Address.parse("EQCD39VS5jcptHL8vMjEXrzGaRcCVYto7HUn4bpAOg8xqB2N"),
+            amount = Coins.ofTon("0.05"),
+            body = jettonPayload
+        )
+    )
+)
+
+TonClient.testnet(apiKey = "your-toncenter-key").use { client ->
+    val info = client.getAddressInformation(wallet.address)
+    println("Balance: ${info.balance}, state: ${info.state}")
+    client.sendBoc(externalMessage.toBocBase64())
+}
+```
+
+### Wallet v4r2 multi-message transfer
+
+```kotlin
+import ton.contracts.WalletMessage
+import ton.contracts.WalletV4R2
+import ton.contracts.buildTextCommentCell
+import ton.core.Address
+import ton.core.Coins
+import ton.crypto.Ed25519
+
+val keyPair = Ed25519.generateKeyPair()
+val wallet = WalletV4R2.fromPublicKey(keyPair.publicKey)
+val recipient = Address.parse("EQCD39VS5jcptHL8vMjEXrzGaRcCVYto7HUn4bpAOg8xqB2N")
+
+val extMessage = wallet.createTransfer(
+    keyPair = keyPair,
+    seqno = 0L,
+    validUntil = (System.currentTimeMillis() / 1000) + 60,
+    messages = listOf(
+        WalletMessage(destination = recipient, amount = Coins.ofTon("0.1"), body = buildTextCommentCell("First")),
+        WalletMessage(destination = recipient, amount = Coins.ofTon("0.2"), body = buildTextCommentCell("Second"))
+    )
+)
+```
+
+## Build and test
+
+```bash
+./gradlew check
+```
+
+The Android target is enabled automatically when `ANDROID_HOME`, `ANDROID_SDK_ROOT`, or `local.properties` (`sdk.dir=...`) is configured. On JVM-only hosts, `./gradlew check` compiles and runs the JVM target and unit tests.
+
+## Roadmap
+
+### v0.1.0: Clean working core (current milestone)
+- [x] `ton-core`: `Address` (`parseOrNull`, `isValid`, testnet flag), 128-bit `Coins`, `BitString`, `Cell`, `Boc` (with CRC32C and snake cells for long comments)
+- [x] `ton-crypto`: `Ed25519`, `KeyPair`, `Mnemonic` (parse, validate, seed derivation, generation)
+- [x] `ton-contracts`: `WalletV4R2` (with `stateInit` and up to 4 messages), `WalletW5` (`v5r1`, up to 255 messages), TEP-74 `Jetton` transfer and burn builders
+- [x] `ton-client`: TON Center v2 Ktor client (`mainnet`/`testnet`, safe client ownership, `429` retry metadata, `MockEngine` tests)
+- [x] GitHub Actions CI, MIT `LICENSE`, and unit test suite for all modules
+- [x] Publish to Maven Central under `io.github.sparkyofficial-ops` (JVM 11+ and Android)
+
+### v0.2.0: TON Center v3, TonConnect proof, and ecosystem reuse
+- [ ] `ton-client`: TON Center API v3 client (`accountStates`, `walletStates`, `transactions`, `blocks`, `runGetMethod`, `estimateFee`, `message`)
+- [ ] `ton-client`: Configurable retry and backoff middleware for HTTP `429` and transient errors
+- [ ] `ton-core` and `ton-crypto`: `ton_proof` verification and `WalletStateInit` (`v2r1` to `v5r1`) key binding helpers
+- [ ] `ton-contracts`: TEP-62 NFT transfer builder and payload decoder (text, jetton, nft)
+- [ ] Reuse `ton-kmp-core` from `kton-sdk` and `highload-v3-guard`
+
+### v0.3.0: Indexer and backend helpers
+- [ ] `ton-client`: TonAPI v2 Ktor client (`traces/emulate`, account events, webhook helpers)
+- [ ] Payment watcher helper for matching incoming TON and Jetton transfers by memo with deduplication hooks
+- [ ] `ton-core`: Multi-root BoC and exotic cell reading (`MerkleProof`, `PrunedBranch`)
+- [ ] Optional `ton-ktor` extension module for TonConnect `ton_proof` authentication routes on Ktor Server
+
+### v1.0.0: Stable
+- [ ] Frozen public API with SemVer and Binary Compatibility Validator (`apiCheck`)
+- [ ] Complete KDoc reference and runnable examples
+- [ ] Full testnet end-to-end suite verified against `tonnector-rs`
+
+### Post-1.0: Additional targets
+- [ ] Native Apple / iOS (`iosArm64`, `iosSimulatorArm64`) crypto implementation
+- [ ] JS and Wasm target evaluation
+
+## License
+
+MIT License. See [LICENSE](LICENSE).
