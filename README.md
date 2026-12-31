@@ -1,5 +1,11 @@
 # ton-kmp-core
 
+[![Maven Central](https://img.shields.io/maven-central/v/io.github.sparkyofficial-ops/ton-core)](https://central.sonatype.com/artifact/io.github.sparkyofficial-ops/ton-core)
+[![CI](https://github.com/SparkyOfficial-ops/ton-kmp-core/actions/workflows/ci.yml/badge.svg)](https://github.com/SparkyOfficial-ops/ton-kmp-core/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/SparkyOfficial-ops/ton-kmp-core)](https://github.com/SparkyOfficial-ops/ton-kmp-core/releases)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-sparkyofficial-FFDD00?logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/sparkyofficial)
+
 Lightweight Kotlin Multiplatform SDK for The Open Network (TON) targeting JVM 11+ and Android (minSdk 24).
 
 ## Modules
@@ -161,6 +167,10 @@ The Android target is enabled automatically when `ANDROID_HOME`, `ANDROID_SDK_RO
 ### Post-1.0: Additional targets
 - [ ] Native Apple / iOS (`iosArm64`, `iosSimulatorArm64`) crypto implementation
 - [ ] JS and Wasm target evaluation
+
+## Support
+
+If `ton-kmp-core` saves you time, you can support development on [Buy Me a Coffee](https://buymeacoffee.com/sparkyofficial).
 
 ## License
 

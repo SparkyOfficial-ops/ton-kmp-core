@@ -5,6 +5,12 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      publish_maven_central:
+        description: "Publish artifacts to Maven Central"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -40,6 +46,21 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew check --stacktrace
+
+      - name: Publish to Maven Central
+        if: ${{ startsWith(github.ref, 'refs/tags/v') || inputs.publish_maven_central }}
+        env:
+          ORG_GRADLE_PROJECT_mavenCentralUsername: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          ORG_GRADLE_PROJECT_mavenCentralPassword: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+          ORG_GRADLE_PROJECT_signingInMemoryKey: ${{ secrets.SIGNING_KEY }}
+          ORG_GRADLE_PROJECT_signingInMemoryKeyId: ${{ secrets.SIGNING_KEY_ID }}
+          ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.SIGNING_PASSWORD }}
+        run: |
+          if [ -z "$ORG_GRADLE_PROJECT_mavenCentralUsername" ] || [ -z "$ORG_GRADLE_PROJECT_mavenCentralPassword" ]; then
+            echo "Skipping Maven Central publish: secrets not configured."
+            exit 0
+          fi
+          ./gradlew publishToMavenCentral --no-configuration-cache --stacktrace
 
       - name: Publish to GitHub Packages
         env:
