@@ -39,7 +39,14 @@ jobs:
       - name: Install Android 36 platform
         run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
 
-      - name: Run checks
+      - name: Run checks and generate coverage report
         run: |
           chmod +x gradlew
-          ./gradlew check --stacktrace
+          ./gradlew check koverXmlReport --stacktrace
+
+      - name: Upload coverage reports to Codecov
+        uses: codecov/codecov-action@v5
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: build/reports/kover/report.xml
+          fail_ci_if_error: false

@@ -6,6 +6,7 @@ plugins {
     alias(libs.plugins.kotlin.serialization) apply false
     alias(libs.plugins.android.library) apply false
     alias(libs.plugins.vanniktech.maven.publish) apply false
+    alias(libs.plugins.kover)
 }
 
 allprojects {
@@ -38,6 +39,7 @@ val hasSigningConfig = !providers.gradleProperty("signingInMemoryKey").orNull.is
     !providers.gradleProperty("signing.keyId").orNull.isNullOrBlank()
 
 subprojects.filter { it.name in publishedModules }.forEach { proj ->
+    proj.apply(plugin = "org.jetbrains.kotlinx.kover")
     proj.apply(plugin = "com.vanniktech.maven.publish")
     proj.extensions.configure<MavenPublishBaseExtension>("mavenPublishing") {
         publishToMavenCentral(automaticRelease = true)
@@ -86,5 +88,11 @@ subprojects.filter { it.name in publishedModules }.forEach { proj ->
                 }
             }
         }
+    }
+}
+
+kover {
+    merge {
+        subprojects()
     }
 }

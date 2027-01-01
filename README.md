@@ -2,6 +2,7 @@
 
 [![Maven Central](https://img.shields.io/maven-central/v/io.github.sparkyofficial-ops/ton-core)](https://central.sonatype.com/artifact/io.github.sparkyofficial-ops/ton-core)
 [![CI](https://github.com/SparkyOfficial-ops/ton-kmp-core/actions/workflows/ci.yml/badge.svg)](https://github.com/SparkyOfficial-ops/ton-kmp-core/actions/workflows/ci.yml)
+[![codecov](https://codecov.io/gh/SparkyOfficial-ops/ton-kmp-core/graph/badge.svg)](https://codecov.io/gh/SparkyOfficial-ops/ton-kmp-core)
 [![Release](https://img.shields.io/github/v/release/SparkyOfficial-ops/ton-kmp-core)](https://github.com/SparkyOfficial-ops/ton-kmp-core/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-sparkyofficial-FFDD00?logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/sparkyofficial)
