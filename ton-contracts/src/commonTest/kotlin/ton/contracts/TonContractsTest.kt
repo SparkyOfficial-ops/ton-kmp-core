@@ -4,14 +4,20 @@ import ton.core.Address
 import ton.core.Boc
 import ton.core.Cell
 import ton.core.Coins
+import ton.core.WalletStateInit
+import ton.core.WalletVersion
 import ton.core.toBocBase64
 import ton.core.util.Hex
 import ton.crypto.Ed25519
+import ton.crypto.TonProof
+import ton.crypto.TonProofDomain
+import ton.crypto.TonProofVerificationResult
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
@@ -236,5 +242,46 @@ class TonContractsTest {
         assertEquals(destAddr, bSlice.loadAddress())
         assertEquals(null, bSlice.loadMaybeRef())
         bSlice.endParse()
+    }
+
+    @Test
+    fun walletV4r2AndW5StateInitBindKeysForTonProofVerification() {
+        val keyPair = Ed25519.fromSeed(ByteArray(32) { (it + 13).toByte() })
+        val v4 = WalletV4R2.fromPublicKey(keyPair.publicKey)
+        val w5 = WalletW5.fromPublicKey(keyPair.publicKey, networkGlobalId = WalletW5.TESTNET_GLOBAL_ID)
+
+        val parsedV4 = WalletStateInit.parse(v4.stateInit!!)
+        assertEquals(WalletVersion.V4R2, parsedV4.version)
+        assertEquals(v4.subwalletId, parsedV4.subwalletId)
+        assertContentEquals(keyPair.publicKey, parsedV4.publicKey)
+        assertTrue(parsedV4.matchesAddress(v4.address))
+
+        val parsedW5 = WalletStateInit.parse(w5.stateInit!!)
+        assertEquals(WalletVersion.V5R1, parsedW5.version)
+        assertEquals(w5.walletId, parsedW5.subwalletId)
+        assertContentEquals(keyPair.publicKey, parsedW5.publicKey)
+        assertTrue(parsedW5.matchesAddress(w5.address))
+
+        val now = 1_798_905_000L
+        val w5Proof = TonProof.sign(
+            keyPair = keyPair,
+            address = w5.address,
+            domain = TonProofDomain("dapp.example.com"),
+            timestamp = now,
+            payload = "w5-session-nonce",
+            stateInitBase64 = w5.stateInit!!.toBocBase64()
+        )
+        val verified = assertIs<TonProofVerificationResult.Valid>(
+            TonProof.verify(
+                proof = w5Proof,
+                expectedDomain = "dapp.example.com",
+                expectedPayload = "w5-session-nonce",
+                nowEpochSeconds = now,
+                requireStateInit = true
+            )
+        )
+        assertEquals(WalletVersion.V5R1, verified.walletVersion)
+        assertEquals(w5.address, verified.address)
+        assertContentEquals(keyPair.publicKey, verified.publicKey)
     }
 }
