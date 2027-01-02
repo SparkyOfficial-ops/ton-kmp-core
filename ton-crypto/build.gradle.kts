@@ -32,7 +32,7 @@ kotlin {
 
     sourceSets {
         commonMain.dependencies {
-            implementation(project(":ton-core"))
+            api(project(":ton-core"))
         }
         commonTest.dependencies {
             implementation(libs.kotlin.test)
