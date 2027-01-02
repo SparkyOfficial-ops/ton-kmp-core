@@ -13,8 +13,8 @@ Lightweight Kotlin Multiplatform SDK for The Open Network (TON) targeting JVM 11
 
 | Module | Artifact | Contents |
 | :--- | :--- | :--- |
-| `ton-core` | `io.github.sparkyofficial-ops:ton-core:0.1.0` | `Address`, 128-bit `Coins`, `BitString`, `Cell`, `CellBuilder`, `CellSlice`, single-root `Boc` with optional CRC32C, snake cells |
-| `ton-crypto` | `io.github.sparkyofficial-ops:ton-crypto:0.1.0` | Ed25519 keypairs and signatures, HMAC-SHA512, PBKDF2-HMAC-SHA512, 24-word TON `Mnemonic` (parse, validate, derive, generate) |
+| `ton-core` | `io.github.sparkyofficial-ops:ton-core:0.1.0` | `Address`, 128-bit `Coins`, `BitString`, `Cell`, `CellBuilder`, `CellSlice`, single-root `Boc` with optional CRC32C, snake cells, `WalletStateInit` (`v2r1` to `v5r1`) |
+| `ton-crypto` | `io.github.sparkyofficial-ops:ton-crypto:0.1.0` | Ed25519 keypairs and signatures, HMAC-SHA512, PBKDF2-HMAC-SHA512, 24-word TON `Mnemonic`, TonConnect `TonProof` verifier |
 | `ton-contracts` | `io.github.sparkyofficial-ops:ton-contracts:0.1.0` | `WalletV4R2` (stateInit, address derivation, up to 4 messages), `WalletW5` (`v5r1`, up to 255 messages), TEP-74 `Jetton` transfer and burn payloads |
 | `ton-client` | `io.github.sparkyofficial-ops:ton-client:0.1.0` | Ktor HTTP clients for TON Center API v2 (`TonClient`) and v3 (`TonCenterV3Client`), plus configurable `RetryPolicy` for `429` and transient errors |
 
@@ -149,6 +149,36 @@ TonCenterV3Client.testnet(
 }
 ```
 
+### TonConnect `ton_proof` verification
+
+```kotlin
+import ton.core.Address
+import ton.crypto.TonProof
+import ton.crypto.TonProofDomain
+import ton.crypto.TonProofPayload
+import ton.crypto.TonProofVerificationResult
+
+val proof = TonProofPayload(
+    address = Address.parse("0QCqFrX1DL5i1EVSvFaINW8ky9znid3UeTiuZADs4p1gKp-l"),
+    timestamp = 1_798_905_000L,
+    domain = TonProofDomain("dapp.example.com"),
+    payload = "server-issued-nonce",
+    signatureBase64 = "<base64-ed25519-signature>",
+    stateInitBase64 = "<base64-wallet-state-init-boc>"
+)
+
+when (val result = TonProof.verify(
+    proof = proof,
+    expectedDomain = "dapp.example.com",
+    expectedPayload = "server-issued-nonce",
+    nowEpochSeconds = System.currentTimeMillis() / 1000L,
+    requireStateInit = true
+)) {
+    is TonProofVerificationResult.Valid -> println("Verified ${result.walletVersion} wallet ${result.address}")
+    is TonProofVerificationResult.Invalid -> println("Rejected: ${result.reason} (${result.detail})")
+}
+```
+
 ## Build and test
 
 ```bash
@@ -170,7 +200,7 @@ The Android target is enabled automatically when `ANDROID_HOME`, `ANDROID_SDK_RO
 ### v0.2.0: TON Center v3, TonConnect proof, and ecosystem reuse
 - [x] `ton-client`: TON Center API v3 client (`accountStates`, `walletStates`, `transactions`, `blocks`, `runGetMethod`, `estimateFee`, `message`)
 - [x] `ton-client`: Configurable retry and backoff middleware for HTTP `429` and transient errors
-- [ ] `ton-core` and `ton-crypto`: `ton_proof` verification and `WalletStateInit` (`v2r1` to `v5r1`) key binding helpers
+- [x] `ton-core` and `ton-crypto`: `ton_proof` verification and `WalletStateInit` (`v2r1` to `v5r1`) key binding helpers
 - [ ] `ton-contracts`: TEP-62 NFT transfer builder and payload decoder (text, jetton, nft)
 - [ ] Reuse `ton-kmp-core` from `kton-sdk` and `highload-v3-guard`
 
