@@ -5,13 +5,18 @@ import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.content.TextContent
 import io.ktor.http.headersOf
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 import ton.core.Address
+import ton.core.Cell
 import ton.core.Coins
+import ton.core.toBocBase64
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -333,6 +338,171 @@ class TonCenterV3ClientTest {
         }
         assertFailsWith<CancellationException> {
             client.blocks(limit = 1)
+        }
+        httpClient.close()
+    }
+
+    @Test
+    fun runGetMethodEncodesObjectStackAndParsesResponse() = runTest {
+        val sampleCell = Cell.build { storeUint(0xDEADBEEFL, 32) }
+        val cellB64 = sampleCell.toBocBase64()
+        var capturedBody = ""
+
+        val engine = MockEngine { request ->
+            assertEquals(HttpMethod.Post, request.method)
+            assertEquals("/api/v3/runGetMethod", request.url.encodedPath)
+            capturedBody = (request.body as TextContent).text
+            if (capturedBody.contains("unsupported")) {
+                respond(
+                    content = """{"gas_used": 100, "exit_code": 0, "stack": [{"type": "tuple", "value": "[]"}]}""",
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                )
+            } else {
+                respond(
+                    content = """
+                        {
+                          "gas_used": 769,
+                          "exit_code": 0,
+                          "stack": [
+                            {"type": "num", "value": "0x3"},
+                            {"type": "num", "value": "-0x10"},
+                            {"type": "cell", "value": "$cellB64"},
+                            {"type": "slice", "value": "$cellB64"}
+                          ]
+                        }
+                    """.trimIndent(),
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                )
+            }
+        }
+
+        val httpClient = HttpClient(engine)
+        val client = TonCenterV3Client.testnet(httpClient = httpClient)
+
+        val result = client.runGetMethod(
+            address = testnetWallet,
+            method = "seqno",
+            stack = listOf(StackItem.Num(7L), StackItem.SliceItem(sampleCell))
+        )
+        assertTrue(capturedBody.contains("\"type\":\"num\""))
+        assertTrue(capturedBody.contains("\"type\":\"slice\""))
+        assertEquals(769L, result.gasUsed)
+        assertEquals(0, result.exitCode)
+        assertEquals(StackItem.Num(3L), result.stack[0])
+        assertEquals(StackItem.Num(-16L), result.stack[1])
+        assertContentEquals(sampleCell.hash(), (result.stack[2] as StackItem.CellItem).cell.hash())
+        assertContentEquals(sampleCell.hash(), (result.stack[3] as StackItem.SliceItem).cell.hash())
+
+        assertFailsWith<UnsupportedOperationException> {
+            client.runGetMethod(testnetWallet, "unsupported")
+        }
+        httpClient.close()
+    }
+
+    @Test
+    fun estimateFeeParsesSourceAndDestinationFees() = runTest {
+        var capturedBody = ""
+
+        val engine = MockEngine { request ->
+            assertEquals(HttpMethod.Post, request.method)
+            assertEquals("/api/v3/estimateFee", request.url.encodedPath)
+            capturedBody = (request.body as TextContent).text
+            respond(
+                content = """
+                    {
+                      "source_fees": {
+                        "in_fwd_fee": 66667,
+                        "storage_fee": 3660,
+                        "gas_fee": 220534,
+                        "fwd_fee": 44446
+                      },
+                      "destination_fees": [
+                        {
+                          "in_fwd_fee": 0,
+                          "storage_fee": 12,
+                          "gas_fee": 1000,
+                          "fwd_fee": 0
+                        }
+                      ]
+                    }
+                """.trimIndent(),
+                status = HttpStatusCode.OK,
+                headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+            )
+        }
+
+        val httpClient = HttpClient(engine)
+        val client = TonCenterV3Client.testnet(httpClient = httpClient)
+        val estimate = client.estimateFee(
+            address = testnetWallet,
+            bodyBase64 = "te6cckEBAQEAFAAAJAAAAABwYXktOWQ5N2VmNjIzNnV68y0=",
+            ignoreChksig = true
+        )
+
+        assertTrue(capturedBody.contains("\"ignore_chksig\":true"))
+        assertFalse(capturedBody.contains("init_code"))
+        assertEquals(Coins.ofNano(66_667L), estimate.sourceFees.inFwdFee)
+        assertEquals(Coins.ofNano(3_660L), estimate.sourceFees.storageFee)
+        assertEquals(Coins.ofNano(220_534L), estimate.sourceFees.gasFee)
+        assertEquals(Coins.ofNano(44_446L), estimate.sourceFees.fwdFee)
+        assertEquals(Coins.ofNano(335_307L), estimate.sourceFees.total)
+        assertEquals(Coins.ofNano(1_012L), estimate.destinationFees.single().total)
+        httpClient.close()
+    }
+
+    @Test
+    fun sendMessageReturnsHashesAndHandlesErrorsWithRetryAfter() = runTest {
+        var attempt = 0
+        val engine = MockEngine { request ->
+            assertEquals(HttpMethod.Post, request.method)
+            assertEquals("/api/v3/message", request.url.encodedPath)
+            attempt++
+            when (attempt) {
+                1 -> respond(
+                    content = """{"message_hash": "Hz2cGsyjKd3Rhyv8p/OUCQiTweQJ1jIB7k9xw1W2+/w=", "message_hash_norm": "IOL3gNdygJqOqRXPhvSbMut0DnGFfWHALnXRy+TdOZ8="}""",
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                )
+                2 -> respond(
+                    content = """{"error": "INVALID_BAG_OF_CELLS: bad boc"}""",
+                    status = HttpStatusCode.UnprocessableEntity,
+                    headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                )
+                else -> respond(
+                    content = """{"error": "Ratelimit exceed"}""",
+                    status = HttpStatusCode.TooManyRequests,
+                    headers = headersOf(
+                        HttpHeaders.ContentType to listOf(ContentType.Application.Json.toString()),
+                        HttpHeaders.RetryAfter to listOf("7")
+                    )
+                )
+            }
+        }
+
+        val httpClient = HttpClient(engine)
+        val client = TonCenterV3Client.testnet(httpClient = httpClient)
+
+        val sent = client.sendMessage("te6cckEBAQEAFAAAJAAAAABwYXktOWQ5N2VmNjIzNnV68y0=")
+        assertEquals("Hz2cGsyjKd3Rhyv8p/OUCQiTweQJ1jIB7k9xw1W2+/w=", sent.messageHash)
+        assertEquals("IOL3gNdygJqOqRXPhvSbMut0DnGFfWHALnXRy+TdOZ8=", sent.messageHashNorm)
+
+        val invalidErr = assertFailsWith<TonApiException> {
+            client.sendMessage("invalid")
+        }
+        assertEquals(422, invalidErr.statusCode)
+        assertEquals("INVALID_BAG_OF_CELLS: bad boc", invalidErr.message)
+        assertNull(invalidErr.retryAfterSeconds)
+
+        val rateLimitErr = assertFailsWith<TonApiException> {
+            client.sendMessage("te6ccg==")
+        }
+        assertEquals(429, rateLimitErr.statusCode)
+        assertEquals(7L, rateLimitErr.retryAfterSeconds)
+
+        assertFailsWith<IllegalArgumentException> {
+            client.sendMessage("   ")
         }
         httpClient.close()
     }

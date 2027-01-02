@@ -4,13 +4,19 @@ import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.parameter
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
+import io.ktor.http.contentType
 import io.ktor.http.isSuccess
 import kotlinx.coroutines.CancellationException
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
 import ton.core.Address
+import ton.core.Boc
 import ton.core.Coins
 
 /**
@@ -29,9 +35,12 @@ class TonCenterV3Client(
     private val ownsClient: Boolean = httpClient == null
     private val httpClient: HttpClient = httpClient ?: createDefaultHttpClient()
 
+    @OptIn(ExperimentalSerializationApi::class)
     private val json = Json {
         ignoreUnknownKeys = true
         isLenient = true
+        explicitNulls = false
+        encodeDefaults = true
     }
 
     suspend fun accountStates(
@@ -143,6 +152,93 @@ class TonCenterV3Client(
         }
         val dto = decodeResponse<BlocksResponseDto>(response)
         return BlocksResponse(blocks = dto.blocks.map { it.toModel() })
+    }
+
+    /**
+     * Calls `POST /runGetMethod` on TON Center HTTP API v3.
+     *
+     * Supports `num`, `cell`, and `slice` stack items.
+     */
+    suspend fun runGetMethod(
+        address: Address,
+        method: String,
+        stack: List<StackItem> = emptyList()
+    ): GetMethodResult {
+        val encodedStack = stack.map { item ->
+            when (item) {
+                is StackItem.Num -> V3StackItemDto(type = "num", value = item.value.toString())
+                is StackItem.CellItem -> V3StackItemDto(type = "cell", value = Boc.toBase64(item.cell))
+                is StackItem.SliceItem -> V3StackItemDto(type = "slice", value = Boc.toBase64(item.cell))
+            }
+        }
+        val requestBody = V3RunGetMethodRequest(
+            address = address.toUserFriendly(),
+            method = method,
+            stack = encodedStack
+        )
+        val response = executeRequest {
+            httpClient.post("$baseUrl/runGetMethod") {
+                contentType(ContentType.Application.Json)
+                apiKey?.takeIf { it.isNotBlank() }?.let { header("X-API-Key", it) }
+                setBody(json.encodeToString(V3RunGetMethodRequest.serializer(), requestBody))
+            }
+        }
+        val dto = decodeResponse<V3RunGetMethodResponseDto>(response)
+        return GetMethodResult(
+            gasUsed = dto.gasUsed,
+            exitCode = dto.exitCode,
+            stack = dto.stack.map { parseStackEntry(it) }
+        )
+    }
+
+    /**
+     * Calls `POST /estimateFee` to estimate execution and forwarding fees for a message.
+     */
+    suspend fun estimateFee(
+        address: Address,
+        bodyBase64: String,
+        initCodeBase64: String? = null,
+        initDataBase64: String? = null,
+        ignoreChksig: Boolean = true
+    ): EstimateFeeResult {
+        val requestBody = V3EstimateFeeRequest(
+            address = address.toUserFriendly(),
+            body = bodyBase64,
+            initCode = initCodeBase64,
+            initData = initDataBase64,
+            ignoreChksig = ignoreChksig
+        )
+        val response = executeRequest {
+            httpClient.post("$baseUrl/estimateFee") {
+                contentType(ContentType.Application.Json)
+                apiKey?.takeIf { it.isNotBlank() }?.let { header("X-API-Key", it) }
+                setBody(json.encodeToString(V3EstimateFeeRequest.serializer(), requestBody))
+            }
+        }
+        val dto = decodeResponse<V3EstimateFeeResponseDto>(response)
+        return EstimateFeeResult(
+            sourceFees = dto.sourceFees.toModel(),
+            destinationFees = dto.destinationFees.map { it.toModel() }
+        )
+    }
+
+    /**
+     * Calls `POST /message` to broadcast a signed external message BoC (base64).
+     */
+    suspend fun sendMessage(bocBase64: String): SendMessageResult {
+        require(bocBase64.isNotBlank()) { "bocBase64 must not be blank" }
+        val response = executeRequest {
+            httpClient.post("$baseUrl/message") {
+                contentType(ContentType.Application.Json)
+                apiKey?.takeIf { it.isNotBlank() }?.let { header("X-API-Key", it) }
+                setBody(json.encodeToString(V3SendMessageRequest.serializer(), V3SendMessageRequest(boc = bocBase64)))
+            }
+        }
+        val dto = decodeResponse<V3SendMessageResponseDto>(response)
+        return SendMessageResult(
+            messageHash = dto.messageHash,
+            messageHashNorm = dto.messageHashNorm
+        )
     }
 
     override fun close() {
@@ -302,6 +398,33 @@ class TonCenterV3Client(
         masterchainBlockRef = masterchainBlockRef?.toModel(),
         prevBlocks = prevBlocks.map { it.toModel() }
     )
+
+    private fun FeeBreakdownDto.toModel(): FeeBreakdown = FeeBreakdown(
+        inFwdFee = Coins.ofNano(inFwdFee),
+        storageFee = Coins.ofNano(storageFee),
+        gasFee = Coins.ofNano(gasFee),
+        fwdFee = Coins.ofNano(fwdFee)
+    )
+
+    internal fun parseStackEntry(entry: V3StackItemDto): StackItem {
+        val raw = entry.value?.trim()
+            ?: throw IllegalArgumentException("Missing 'value' in stack entry: $entry")
+        return when (entry.type) {
+            "num" -> {
+                val value = if (raw.startsWith("-0x", ignoreCase = true)) {
+                    -raw.substring(3).toLong(16)
+                } else if (raw.startsWith("0x", ignoreCase = true)) {
+                    raw.substring(2).toLong(16)
+                } else {
+                    raw.toLong()
+                }
+                StackItem.Num(value)
+            }
+            "cell" -> StackItem.CellItem(Boc.fromBase64(raw))
+            "slice" -> StackItem.SliceItem(Boc.fromBase64(raw))
+            else -> throw UnsupportedOperationException("Unsupported TVM stack item type: '${entry.type}'")
+        }
+    }
 
     private fun parseCoinsOrZero(raw: String?): Coins {
         val trimmed = raw?.trim().orEmpty()

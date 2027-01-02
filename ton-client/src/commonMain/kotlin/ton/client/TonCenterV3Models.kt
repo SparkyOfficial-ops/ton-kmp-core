@@ -145,6 +145,26 @@ data class BlocksResponse(
     val blocks: List<V3Block>
 )
 
+data class FeeBreakdown(
+    val inFwdFee: Coins,
+    val storageFee: Coins,
+    val gasFee: Coins,
+    val fwdFee: Coins
+) {
+    val total: Coins
+        get() = inFwdFee + storageFee + gasFee + fwdFee
+}
+
+data class EstimateFeeResult(
+    val sourceFees: FeeBreakdown,
+    val destinationFees: List<FeeBreakdown> = emptyList()
+)
+
+data class SendMessageResult(
+    val messageHash: String,
+    val messageHashNorm: String? = null
+)
+
 @Serializable
 internal data class V3ErrorDto(
     val error: String? = null
@@ -305,4 +325,58 @@ internal data class BlockDto(
 @Serializable
 internal data class BlocksResponseDto(
     val blocks: List<BlockDto> = emptyList()
+)
+
+@Serializable
+internal data class V3StackItemDto(
+    val type: String,
+    val value: String? = null
+)
+
+@Serializable
+internal data class V3RunGetMethodRequest(
+    val address: String,
+    val method: String,
+    val stack: List<V3StackItemDto> = emptyList()
+)
+
+@Serializable
+internal data class V3RunGetMethodResponseDto(
+    @SerialName("gas_used") val gasUsed: Long = 0L,
+    @SerialName("exit_code") val exitCode: Int = 0,
+    val stack: List<V3StackItemDto> = emptyList()
+)
+
+@Serializable
+internal data class V3EstimateFeeRequest(
+    val address: String,
+    val body: String,
+    @SerialName("init_code") val initCode: String? = null,
+    @SerialName("init_data") val initData: String? = null,
+    @SerialName("ignore_chksig") val ignoreChksig: Boolean = true
+)
+
+@Serializable
+internal data class FeeBreakdownDto(
+    @SerialName("in_fwd_fee") val inFwdFee: Long = 0L,
+    @SerialName("storage_fee") val storageFee: Long = 0L,
+    @SerialName("gas_fee") val gasFee: Long = 0L,
+    @SerialName("fwd_fee") val fwdFee: Long = 0L
+)
+
+@Serializable
+internal data class V3EstimateFeeResponseDto(
+    @SerialName("source_fees") val sourceFees: FeeBreakdownDto,
+    @SerialName("destination_fees") val destinationFees: List<FeeBreakdownDto> = emptyList()
+)
+
+@Serializable
+internal data class V3SendMessageRequest(
+    val boc: String
+)
+
+@Serializable
+internal data class V3SendMessageResponseDto(
+    @SerialName("message_hash") val messageHash: String,
+    @SerialName("message_hash_norm") val messageHashNorm: String? = null
 )
