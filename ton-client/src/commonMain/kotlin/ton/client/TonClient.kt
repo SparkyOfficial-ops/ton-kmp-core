@@ -9,7 +9,6 @@ import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
-import io.ktor.http.HttpHeaders
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
 import kotlinx.coroutines.CancellationException
@@ -34,7 +33,8 @@ internal expect fun createDefaultHttpClient(): HttpClient
 class TonClient(
     baseUrl: String = MAINNET_ENDPOINT,
     private val apiKey: String? = null,
-    httpClient: HttpClient? = null
+    httpClient: HttpClient? = null,
+    private val retryPolicy: RetryPolicy = RetryPolicy.NONE
 ) : AutoCloseable {
 
     private val baseUrl: String = baseUrl.trimEnd('/')
@@ -47,13 +47,15 @@ class TonClient(
     }
 
     suspend fun getAddressInformation(address: Address): AddressInfo {
-        val response = executeRequest {
-            httpClient.get("$baseUrl/getAddressInformation") {
-                parameter("address", address.toUserFriendly())
-                apiKey?.takeIf { it.isNotBlank() }?.let { header("X-API-Key", it) }
+        val dto = executeWithRetry(retryPolicy) {
+            val response = executeRequest {
+                httpClient.get("$baseUrl/getAddressInformation") {
+                    parameter("address", address.toUserFriendly())
+                    apiKey?.takeIf { it.isNotBlank() }?.let { header("X-API-Key", it) }
+                }
             }
+            readResult<AddressInfoDto>(response, "Unknown API error")
         }
-        val dto = readResult<AddressInfoDto>(response, "Unknown API error")
         val normalizedBalance = dto.balance.trim().ifEmpty { "0" }
         return AddressInfo(
             balance = Coins.ofNano(normalizedBalance),
@@ -64,22 +66,25 @@ class TonClient(
     }
 
     suspend fun sendBoc(base64: String): SendBocResult {
-        val response = executeRequest {
-            httpClient.post("$baseUrl/sendBoc") {
-                contentType(ContentType.Application.Json)
-                apiKey?.takeIf { it.isNotBlank() }?.let { header("X-API-Key", it) }
-                setBody(json.encodeToString(SendBocRequest.serializer(), SendBocRequest(boc = base64)))
+        val encodedBody = json.encodeToString(SendBocRequest.serializer(), SendBocRequest(boc = base64))
+        return executeWithRetry(retryPolicy) {
+            val response = executeRequest {
+                httpClient.post("$baseUrl/sendBoc") {
+                    contentType(ContentType.Application.Json)
+                    apiKey?.takeIf { it.isNotBlank() }?.let { header("X-API-Key", it) }
+                    setBody(encodedBody)
+                }
             }
+            val parsed = decodeResponse<TonApiResponse<JsonElement>>(response)
+            if (!parsed.ok) {
+                throw TonApiException(
+                    statusCode = parsed.code ?: response.status.value,
+                    message = parsed.error ?: "sendBoc failed",
+                    retryAfterSeconds = parseRetryAfterSeconds(response)
+                )
+            }
+            SendBocResult(ok = true, rawResult = parsed.result?.toString())
         }
-        val parsed = decodeResponse<TonApiResponse<JsonElement>>(response)
-        if (!parsed.ok) {
-            throw TonApiException(
-                statusCode = parsed.code ?: response.status.value,
-                message = parsed.error ?: "sendBoc failed",
-                retryAfterSeconds = parseRetryAfterSeconds(response)
-            )
-        }
-        return SendBocResult(ok = true, rawResult = parsed.result?.toString())
     }
 
     /**
@@ -103,24 +108,25 @@ class TonClient(
                 )
             }
         }
+        val encodedBody = json.encodeToString(
+            RunGetMethodRequest.serializer(),
+            RunGetMethodRequest(
+                address = address.toUserFriendly(),
+                method = method,
+                stack = encodedStack
+            )
+        )
 
-        val response = executeRequest {
-            httpClient.post("$baseUrl/runGetMethod") {
-                contentType(ContentType.Application.Json)
-                apiKey?.takeIf { it.isNotBlank() }?.let { header("X-API-Key", it) }
-                setBody(
-                    json.encodeToString(
-                        RunGetMethodRequest.serializer(),
-                        RunGetMethodRequest(
-                            address = address.toUserFriendly(),
-                            method = method,
-                            stack = encodedStack
-                        )
-                    )
-                )
+        val dto = executeWithRetry(retryPolicy) {
+            val response = executeRequest {
+                httpClient.post("$baseUrl/runGetMethod") {
+                    contentType(ContentType.Application.Json)
+                    apiKey?.takeIf { it.isNotBlank() }?.let { header("X-API-Key", it) }
+                    setBody(encodedBody)
+                }
             }
+            readResult<RunGetMethodDto>(response, "runGetMethod failed")
         }
-        val dto = readResult<RunGetMethodDto>(response, "runGetMethod failed")
         val items = dto.stack.map { entry -> parseStackEntry(entry) }
         return GetMethodResult(
             gasUsed = dto.gasUsed,
@@ -176,12 +182,6 @@ class TonClient(
         return result
     }
 
-    private fun parseRetryAfterSeconds(response: HttpResponse): Long? {
-        val header = response.headers[HttpHeaders.RetryAfter]?.trim() ?: return null
-        val seconds = header.toLongOrNull() ?: return null
-        return maxOf(1L, seconds)
-    }
-
     internal fun parseStackEntry(entry: JsonArray): StackItem {
         require(entry.size >= 2) { "Malformed stack entry: $entry" }
         return when (val type = entry[0].jsonPrimitive.content) {
@@ -215,10 +215,26 @@ class TonClient(
         const val TESTNET_ENDPOINT = "https://testnet.toncenter.com/api/v2"
         const val DEFAULT_ENDPOINT = MAINNET_ENDPOINT
 
-        fun mainnet(apiKey: String? = null, httpClient: HttpClient? = null): TonClient =
-            TonClient(baseUrl = MAINNET_ENDPOINT, apiKey = apiKey, httpClient = httpClient)
+        fun mainnet(
+            apiKey: String? = null,
+            httpClient: HttpClient? = null,
+            retryPolicy: RetryPolicy = RetryPolicy.NONE
+        ): TonClient = TonClient(
+            baseUrl = MAINNET_ENDPOINT,
+            apiKey = apiKey,
+            httpClient = httpClient,
+            retryPolicy = retryPolicy
+        )
 
-        fun testnet(apiKey: String? = null, httpClient: HttpClient? = null): TonClient =
-            TonClient(baseUrl = TESTNET_ENDPOINT, apiKey = apiKey, httpClient = httpClient)
+        fun testnet(
+            apiKey: String? = null,
+            httpClient: HttpClient? = null,
+            retryPolicy: RetryPolicy = RetryPolicy.NONE
+        ): TonClient = TonClient(
+            baseUrl = TESTNET_ENDPOINT,
+            apiKey = apiKey,
+            httpClient = httpClient,
+            retryPolicy = retryPolicy
+        )
     }
 }

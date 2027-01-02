@@ -506,4 +506,61 @@ class TonCenterV3ClientTest {
         }
         httpClient.close()
     }
+
+    @Test
+    fun retries429And502ThenRecoversAndStopsOn422() = runTest {
+        var attempts = 0
+        val engine = MockEngine { request ->
+            attempts++
+            if (request.url.encodedPath.endsWith("/message")) {
+                respond(
+                    content = """{"error": "INVALID_BAG_OF_CELLS"}""",
+                    status = HttpStatusCode.UnprocessableEntity,
+                    headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                )
+            } else {
+                when (attempts) {
+                    1 -> respond(
+                        content = """{"error": "Ratelimit exceed"}""",
+                        status = HttpStatusCode.TooManyRequests,
+                        headers = headersOf(
+                            HttpHeaders.ContentType to listOf(ContentType.Application.Json.toString()),
+                            HttpHeaders.RetryAfter to listOf("2")
+                        )
+                    )
+                    2 -> respond(
+                        content = """{"error": "Bad gateway"}""",
+                        status = HttpStatusCode.BadGateway,
+                        headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                    )
+                    else -> respond(
+                        content = """{"blocks": []}""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                    )
+                }
+            }
+        }
+
+        val httpClient = HttpClient(engine)
+        val policy = RetryPolicy(
+            maxRetries = 3,
+            initialDelayMillis = 50L,
+            maxDelayMillis = 5_000L,
+            jitterFactor = 0.0
+        )
+        val client = TonCenterV3Client.testnet(httpClient = httpClient, retryPolicy = policy)
+
+        val blocks = client.blocks(limit = 1)
+        assertEquals(3, attempts)
+        assertTrue(blocks.blocks.isEmpty())
+
+        // 422 must fail immediately without retrying.
+        val err = assertFailsWith<TonApiException> {
+            client.sendMessage("bad-boc")
+        }
+        assertEquals(422, err.statusCode)
+        assertEquals(4, attempts)
+        httpClient.close()
+    }
 }

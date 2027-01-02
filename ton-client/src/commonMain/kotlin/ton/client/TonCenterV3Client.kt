@@ -9,7 +9,6 @@ import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
-import io.ktor.http.HttpHeaders
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
 import kotlinx.coroutines.CancellationException
@@ -28,7 +27,8 @@ import ton.core.Coins
 class TonCenterV3Client(
     baseUrl: String = MAINNET_ENDPOINT,
     private val apiKey: String? = null,
-    httpClient: HttpClient? = null
+    httpClient: HttpClient? = null,
+    private val retryPolicy: RetryPolicy = RetryPolicy.NONE
 ) : AutoCloseable {
 
     private val baseUrl: String = baseUrl.trimEnd('/')
@@ -48,14 +48,16 @@ class TonCenterV3Client(
         includeBoc: Boolean = true
     ): AccountStatesResponse {
         require(addresses.isNotEmpty()) { "addresses must not be empty" }
-        val response = executeRequest {
-            httpClient.get("$baseUrl/accountStates") {
-                addresses.forEach { parameter("address", it.toUserFriendly()) }
-                parameter("include_boc", includeBoc)
-                apiKey?.takeIf { it.isNotBlank() }?.let { header("X-API-Key", it) }
+        val dto = executeWithRetry(retryPolicy) {
+            val response = executeRequest {
+                httpClient.get("$baseUrl/accountStates") {
+                    addresses.forEach { parameter("address", it.toUserFriendly()) }
+                    parameter("include_boc", includeBoc)
+                    apiKey?.takeIf { it.isNotBlank() }?.let { header("X-API-Key", it) }
+                }
             }
+            decodeResponse<AccountStatesResponseDto>(response)
         }
-        val dto = decodeResponse<AccountStatesResponseDto>(response)
         return AccountStatesResponse(
             accounts = dto.accounts.map { it.toModel() },
             addressBook = dto.addressBook.toAddressBook()
@@ -64,13 +66,15 @@ class TonCenterV3Client(
 
     suspend fun walletStates(addresses: List<Address>): WalletStatesResponse {
         require(addresses.isNotEmpty()) { "addresses must not be empty" }
-        val response = executeRequest {
-            httpClient.get("$baseUrl/walletStates") {
-                addresses.forEach { parameter("address", it.toUserFriendly()) }
-                apiKey?.takeIf { it.isNotBlank() }?.let { header("X-API-Key", it) }
+        val dto = executeWithRetry(retryPolicy) {
+            val response = executeRequest {
+                httpClient.get("$baseUrl/walletStates") {
+                    addresses.forEach { parameter("address", it.toUserFriendly()) }
+                    apiKey?.takeIf { it.isNotBlank() }?.let { header("X-API-Key", it) }
+                }
             }
+            decodeResponse<WalletStatesResponseDto>(response)
         }
-        val dto = decodeResponse<WalletStatesResponseDto>(response)
         return WalletStatesResponse(
             wallets = dto.wallets.map { it.toModel() },
             addressBook = dto.addressBook.toAddressBook()
@@ -94,25 +98,27 @@ class TonCenterV3Client(
     ): TransactionsResponse {
         require(limit > 0) { "limit must be positive: $limit" }
         require(offset >= 0) { "offset must be non-negative: $offset" }
-        val response = executeRequest {
-            httpClient.get("$baseUrl/transactions") {
-                account?.let { parameter("account", it.toUserFriendly()) }
-                workchain?.let { parameter("workchain", it) }
-                shard?.let { parameter("shard", it) }
-                seqno?.let { parameter("seqno", it) }
-                mcSeqno?.let { parameter("mc_seqno", it) }
-                startUtime?.let { parameter("start_utime", it) }
-                endUtime?.let { parameter("end_utime", it) }
-                startLt?.let { parameter("start_lt", it) }
-                endLt?.let { parameter("end_lt", it) }
-                hash?.let { parameter("hash", it) }
-                parameter("limit", limit)
-                parameter("offset", offset)
-                parameter("sort", sort.queryValue)
-                apiKey?.takeIf { it.isNotBlank() }?.let { header("X-API-Key", it) }
+        val dto = executeWithRetry(retryPolicy) {
+            val response = executeRequest {
+                httpClient.get("$baseUrl/transactions") {
+                    account?.let { parameter("account", it.toUserFriendly()) }
+                    workchain?.let { parameter("workchain", it) }
+                    shard?.let { parameter("shard", it) }
+                    seqno?.let { parameter("seqno", it) }
+                    mcSeqno?.let { parameter("mc_seqno", it) }
+                    startUtime?.let { parameter("start_utime", it) }
+                    endUtime?.let { parameter("end_utime", it) }
+                    startLt?.let { parameter("start_lt", it) }
+                    endLt?.let { parameter("end_lt", it) }
+                    hash?.let { parameter("hash", it) }
+                    parameter("limit", limit)
+                    parameter("offset", offset)
+                    parameter("sort", sort.queryValue)
+                    apiKey?.takeIf { it.isNotBlank() }?.let { header("X-API-Key", it) }
+                }
             }
+            decodeResponse<TransactionsResponseDto>(response)
         }
-        val dto = decodeResponse<TransactionsResponseDto>(response)
         return TransactionsResponse(
             transactions = dto.transactions.map { it.toModel() },
             addressBook = dto.addressBook.toAddressBook()
@@ -134,23 +140,25 @@ class TonCenterV3Client(
     ): BlocksResponse {
         require(limit > 0) { "limit must be positive: $limit" }
         require(offset >= 0) { "offset must be non-negative: $offset" }
-        val response = executeRequest {
-            httpClient.get("$baseUrl/blocks") {
-                workchain?.let { parameter("workchain", it) }
-                shard?.let { parameter("shard", it) }
-                seqno?.let { parameter("seqno", it) }
-                mcSeqno?.let { parameter("mc_seqno", it) }
-                startUtime?.let { parameter("start_utime", it) }
-                endUtime?.let { parameter("end_utime", it) }
-                startLt?.let { parameter("start_lt", it) }
-                endLt?.let { parameter("end_lt", it) }
-                parameter("limit", limit)
-                parameter("offset", offset)
-                parameter("sort", sort.queryValue)
-                apiKey?.takeIf { it.isNotBlank() }?.let { header("X-API-Key", it) }
+        val dto = executeWithRetry(retryPolicy) {
+            val response = executeRequest {
+                httpClient.get("$baseUrl/blocks") {
+                    workchain?.let { parameter("workchain", it) }
+                    shard?.let { parameter("shard", it) }
+                    seqno?.let { parameter("seqno", it) }
+                    mcSeqno?.let { parameter("mc_seqno", it) }
+                    startUtime?.let { parameter("start_utime", it) }
+                    endUtime?.let { parameter("end_utime", it) }
+                    startLt?.let { parameter("start_lt", it) }
+                    endLt?.let { parameter("end_lt", it) }
+                    parameter("limit", limit)
+                    parameter("offset", offset)
+                    parameter("sort", sort.queryValue)
+                    apiKey?.takeIf { it.isNotBlank() }?.let { header("X-API-Key", it) }
+                }
             }
+            decodeResponse<BlocksResponseDto>(response)
         }
-        val dto = decodeResponse<BlocksResponseDto>(response)
         return BlocksResponse(blocks = dto.blocks.map { it.toModel() })
     }
 
@@ -171,19 +179,24 @@ class TonCenterV3Client(
                 is StackItem.SliceItem -> V3StackItemDto(type = "slice", value = Boc.toBase64(item.cell))
             }
         }
-        val requestBody = V3RunGetMethodRequest(
-            address = address.toUserFriendly(),
-            method = method,
-            stack = encodedStack
+        val encodedBody = json.encodeToString(
+            V3RunGetMethodRequest.serializer(),
+            V3RunGetMethodRequest(
+                address = address.toUserFriendly(),
+                method = method,
+                stack = encodedStack
+            )
         )
-        val response = executeRequest {
-            httpClient.post("$baseUrl/runGetMethod") {
-                contentType(ContentType.Application.Json)
-                apiKey?.takeIf { it.isNotBlank() }?.let { header("X-API-Key", it) }
-                setBody(json.encodeToString(V3RunGetMethodRequest.serializer(), requestBody))
+        val dto = executeWithRetry(retryPolicy) {
+            val response = executeRequest {
+                httpClient.post("$baseUrl/runGetMethod") {
+                    contentType(ContentType.Application.Json)
+                    apiKey?.takeIf { it.isNotBlank() }?.let { header("X-API-Key", it) }
+                    setBody(encodedBody)
+                }
             }
+            decodeResponse<V3RunGetMethodResponseDto>(response)
         }
-        val dto = decodeResponse<V3RunGetMethodResponseDto>(response)
         return GetMethodResult(
             gasUsed = dto.gasUsed,
             exitCode = dto.exitCode,
@@ -201,21 +214,26 @@ class TonCenterV3Client(
         initDataBase64: String? = null,
         ignoreChksig: Boolean = true
     ): EstimateFeeResult {
-        val requestBody = V3EstimateFeeRequest(
-            address = address.toUserFriendly(),
-            body = bodyBase64,
-            initCode = initCodeBase64,
-            initData = initDataBase64,
-            ignoreChksig = ignoreChksig
+        val encodedBody = json.encodeToString(
+            V3EstimateFeeRequest.serializer(),
+            V3EstimateFeeRequest(
+                address = address.toUserFriendly(),
+                body = bodyBase64,
+                initCode = initCodeBase64,
+                initData = initDataBase64,
+                ignoreChksig = ignoreChksig
+            )
         )
-        val response = executeRequest {
-            httpClient.post("$baseUrl/estimateFee") {
-                contentType(ContentType.Application.Json)
-                apiKey?.takeIf { it.isNotBlank() }?.let { header("X-API-Key", it) }
-                setBody(json.encodeToString(V3EstimateFeeRequest.serializer(), requestBody))
+        val dto = executeWithRetry(retryPolicy) {
+            val response = executeRequest {
+                httpClient.post("$baseUrl/estimateFee") {
+                    contentType(ContentType.Application.Json)
+                    apiKey?.takeIf { it.isNotBlank() }?.let { header("X-API-Key", it) }
+                    setBody(encodedBody)
+                }
             }
+            decodeResponse<V3EstimateFeeResponseDto>(response)
         }
-        val dto = decodeResponse<V3EstimateFeeResponseDto>(response)
         return EstimateFeeResult(
             sourceFees = dto.sourceFees.toModel(),
             destinationFees = dto.destinationFees.map { it.toModel() }
@@ -227,14 +245,20 @@ class TonCenterV3Client(
      */
     suspend fun sendMessage(bocBase64: String): SendMessageResult {
         require(bocBase64.isNotBlank()) { "bocBase64 must not be blank" }
-        val response = executeRequest {
-            httpClient.post("$baseUrl/message") {
-                contentType(ContentType.Application.Json)
-                apiKey?.takeIf { it.isNotBlank() }?.let { header("X-API-Key", it) }
-                setBody(json.encodeToString(V3SendMessageRequest.serializer(), V3SendMessageRequest(boc = bocBase64)))
+        val encodedBody = json.encodeToString(
+            V3SendMessageRequest.serializer(),
+            V3SendMessageRequest(boc = bocBase64)
+        )
+        val dto = executeWithRetry(retryPolicy) {
+            val response = executeRequest {
+                httpClient.post("$baseUrl/message") {
+                    contentType(ContentType.Application.Json)
+                    apiKey?.takeIf { it.isNotBlank() }?.let { header("X-API-Key", it) }
+                    setBody(encodedBody)
+                }
             }
+            decodeResponse<V3SendMessageResponseDto>(response)
         }
-        val dto = decodeResponse<V3SendMessageResponseDto>(response)
         return SendMessageResult(
             messageHash = dto.messageHash,
             messageHashNorm = dto.messageHashNorm
@@ -273,12 +297,6 @@ class TonCenterV3Client(
     private suspend inline fun <reified T> decodeResponse(response: HttpResponse): T {
         val bodyText = readResponseBody(response)
         return json.decodeFromString(bodyText)
-    }
-
-    private fun parseRetryAfterSeconds(response: HttpResponse): Long? {
-        val header = response.headers[HttpHeaders.RetryAfter]?.trim() ?: return null
-        val seconds = header.toLongOrNull() ?: return null
-        return maxOf(1L, seconds)
     }
 
     private fun Map<String, AddressBookEntryDto>.toAddressBook(): Map<String, AddressBookEntry> =
@@ -441,10 +459,26 @@ class TonCenterV3Client(
         const val TESTNET_ENDPOINT = "https://testnet.toncenter.com/api/v3"
         const val DEFAULT_ENDPOINT = MAINNET_ENDPOINT
 
-        fun mainnet(apiKey: String? = null, httpClient: HttpClient? = null): TonCenterV3Client =
-            TonCenterV3Client(baseUrl = MAINNET_ENDPOINT, apiKey = apiKey, httpClient = httpClient)
+        fun mainnet(
+            apiKey: String? = null,
+            httpClient: HttpClient? = null,
+            retryPolicy: RetryPolicy = RetryPolicy.NONE
+        ): TonCenterV3Client = TonCenterV3Client(
+            baseUrl = MAINNET_ENDPOINT,
+            apiKey = apiKey,
+            httpClient = httpClient,
+            retryPolicy = retryPolicy
+        )
 
-        fun testnet(apiKey: String? = null, httpClient: HttpClient? = null): TonCenterV3Client =
-            TonCenterV3Client(baseUrl = TESTNET_ENDPOINT, apiKey = apiKey, httpClient = httpClient)
+        fun testnet(
+            apiKey: String? = null,
+            httpClient: HttpClient? = null,
+            retryPolicy: RetryPolicy = RetryPolicy.NONE
+        ): TonCenterV3Client = TonCenterV3Client(
+            baseUrl = TESTNET_ENDPOINT,
+            apiKey = apiKey,
+            httpClient = httpClient,
+            retryPolicy = retryPolicy
+        )
     }
 }

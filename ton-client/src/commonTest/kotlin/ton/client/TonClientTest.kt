@@ -206,4 +206,47 @@ class TonClientTest {
         }
         httpClient.close()
     }
+
+    @Test
+    fun retries429AndTransient503WhenRetryPolicyEnabled() = runTest {
+        var attempts = 0
+        val mockEngine = MockEngine {
+            attempts++
+            when (attempts) {
+                1 -> respond(
+                    content = """{"ok": false, "error": "Ratelimit exceed"}""",
+                    status = HttpStatusCode.TooManyRequests,
+                    headers = headersOf(
+                        HttpHeaders.ContentType to listOf(ContentType.Application.Json.toString()),
+                        HttpHeaders.RetryAfter to listOf("1")
+                    )
+                )
+                2 -> respond(
+                    content = """{"ok": false, "error": "Service unavailable"}""",
+                    status = HttpStatusCode.ServiceUnavailable,
+                    headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                )
+                else -> respond(
+                    content = """{"ok": true, "result": {"balance": "500000000", "state": "active"}}""",
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                )
+            }
+        }
+
+        val httpClient = HttpClient(mockEngine)
+        val policy = RetryPolicy(
+            maxRetries = 3,
+            initialDelayMillis = 100L,
+            maxDelayMillis = 2_000L,
+            jitterFactor = 0.0
+        )
+        val client = TonClient.mainnet(httpClient = httpClient, retryPolicy = policy)
+
+        val info = client.getAddressInformation(sampleAddr)
+        assertEquals(3, attempts)
+        assertEquals(Coins.ofNano(500_000_000L), info.balance)
+        assertEquals("active", info.state)
+        httpClient.close()
+    }
 }
