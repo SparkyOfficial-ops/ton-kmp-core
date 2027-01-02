@@ -16,7 +16,7 @@ Lightweight Kotlin Multiplatform SDK for The Open Network (TON) targeting JVM 11
 | `ton-core` | `io.github.sparkyofficial-ops:ton-core:0.1.0` | `Address`, 128-bit `Coins`, `BitString`, `Cell`, `CellBuilder`, `CellSlice`, single-root `Boc` with optional CRC32C, snake cells |
 | `ton-crypto` | `io.github.sparkyofficial-ops:ton-crypto:0.1.0` | Ed25519 keypairs and signatures, HMAC-SHA512, PBKDF2-HMAC-SHA512, 24-word TON `Mnemonic` (parse, validate, derive, generate) |
 | `ton-contracts` | `io.github.sparkyofficial-ops:ton-contracts:0.1.0` | `WalletV4R2` (stateInit, address derivation, up to 4 messages), `WalletW5` (`v5r1`, up to 255 messages), TEP-74 `Jetton` transfer and burn payloads |
-| `ton-client` | `io.github.sparkyofficial-ops:ton-client:0.1.0` | Ktor HTTP client for TON Center API v2 (`getAddressInformation`, `sendBoc`, `runGetMethod`) with `Retry-After` error metadata |
+| `ton-client` | `io.github.sparkyofficial-ops:ton-client:0.1.0` | Ktor HTTP clients for TON Center API v2 (`TonClient`) and v3 (`TonCenterV3Client`), plus configurable `RetryPolicy` for `429` and transient errors |
 
 ## Installation
 
@@ -129,6 +129,26 @@ val extMessage = wallet.createTransfer(
 )
 ```
 
+### TON Center API v3 with retry policy
+
+```kotlin
+import ton.client.RetryPolicy
+import ton.client.TonCenterV3Client
+import ton.core.Address
+
+val address = Address.parse("0QCqFrX1DL5i1EVSvFaINW8ky9znid3UeTiuZADs4p1gKp-l")
+
+TonCenterV3Client.testnet(
+    apiKey = "your-toncenter-key",
+    retryPolicy = RetryPolicy(maxRetries = 3, initialDelayMillis = 500L)
+).use { client ->
+    val wallets = client.walletStates(listOf(address))
+    val seqno = wallets.wallets.single().seqno
+    val txs = client.transactions(account = address, limit = 5)
+    println("seqno=$seqno, recent txs=${txs.transactions.size}")
+}
+```
+
 ## Build and test
 
 ```bash
@@ -148,8 +168,8 @@ The Android target is enabled automatically when `ANDROID_HOME`, `ANDROID_SDK_RO
 - [x] Publish to Maven Central under `io.github.sparkyofficial-ops` (JVM 11+ and Android)
 
 ### v0.2.0: TON Center v3, TonConnect proof, and ecosystem reuse
-- [ ] `ton-client`: TON Center API v3 client (`accountStates`, `walletStates`, `transactions`, `blocks`, `runGetMethod`, `estimateFee`, `message`)
-- [ ] `ton-client`: Configurable retry and backoff middleware for HTTP `429` and transient errors
+- [x] `ton-client`: TON Center API v3 client (`accountStates`, `walletStates`, `transactions`, `blocks`, `runGetMethod`, `estimateFee`, `message`)
+- [x] `ton-client`: Configurable retry and backoff middleware for HTTP `429` and transient errors
 - [ ] `ton-core` and `ton-crypto`: `ton_proof` verification and `WalletStateInit` (`v2r1` to `v5r1`) key binding helpers
 - [ ] `ton-contracts`: TEP-62 NFT transfer builder and payload decoder (text, jetton, nft)
 - [ ] Reuse `ton-kmp-core` from `kton-sdk` and `highload-v3-guard`
